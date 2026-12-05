@@ -7,7 +7,7 @@ spec:
     matchLabels:
       caprox.eu/ccm: "true"
   releaseName: ccm
-  version: 0.2.22
+  version: 0.2.32
   repoURL: oci://ghcr.io/sergelogvinov/charts
   namespace: kube-system
   chartName: proxmox-cloud-controller-manager

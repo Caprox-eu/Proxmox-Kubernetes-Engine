@@ -7,7 +7,7 @@ spec:
     matchLabels:
       caprox.eu/cni: cilium
   releaseName: cilium
-  version: 1.19.3
+  version: 1.20.5
   repoURL: https://helm.cilium.io/
   chartName: cilium
   namespace: kube-system

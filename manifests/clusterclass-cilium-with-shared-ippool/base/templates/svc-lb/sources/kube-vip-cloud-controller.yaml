@@ -1,4 +1,4 @@
-# https://github.com/kube-vip/kube-vip-cloud-provider/blob/v0.0.12/manifest/kube-vip-cloud-controller.yaml
+# https://github.com/kube-vip/kube-vip-cloud-provider/blob/v0.0.13/manifest/kube-vip-cloud-controller.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -62,7 +62,7 @@ spec:
       - command:
         - /kube-vip-cloud-provider
         - --leader-elect-resource-name=kube-vip-cloud-controller
-        image: ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.12
+        image: ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13
         name: kube-vip-cloud-provider
         imagePullPolicy: Always
       dnsPolicy: ClusterFirst
