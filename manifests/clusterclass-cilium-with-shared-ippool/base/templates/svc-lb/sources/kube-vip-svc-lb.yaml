@@ -4,7 +4,7 @@ metadata:
   creationTimestamp: null
   labels:
     app.kubernetes.io/name: kube-vip-ds
-    app.kubernetes.io/version: v1.2.3
+    app.kubernetes.io/version: v1.3.2
   name: kube-vip-ds
   namespace: kube-system
 spec:
@@ -16,7 +16,7 @@ spec:
       creationTimestamp: null
       labels:
         app.kubernetes.io/name: kube-vip-ds
-        app.kubernetes.io/version: v1.2.3
+        app.kubernetes.io/version: v1.3.2
     spec:
       containers:
       - args:
@@ -30,7 +30,7 @@ spec:
               fieldPath: spec.nodeName
         - name: svc_enable
           value: "true"
-        image: ghcr.io/kube-vip/kube-vip:v1.2.3
+        image: ghcr.io/kube-vip/kube-vip:v1.3.2
         imagePullPolicy: IfNotPresent
         name: kube-vip
         resources: {}

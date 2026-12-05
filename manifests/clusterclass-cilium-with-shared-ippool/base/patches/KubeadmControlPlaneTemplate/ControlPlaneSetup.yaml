@@ -55,7 +55,7 @@
                         value: plndr-svcs-lock
                       - name: address
                         value: "{{ .controlPlaneEndpoint.host }}"
-                      image: ghcr.io/kube-vip/kube-vip:v1.0.0
+                      image: ghcr.io/kube-vip/kube-vip:v1.3.2
                       imagePullPolicy: IfNotPresent
                       name: kube-vip
                       resources: {}

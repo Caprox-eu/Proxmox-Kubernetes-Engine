@@ -7,7 +7,7 @@ spec:
     matchLabels:
       caprox.eu/csi: "true"
   releaseName: csi
-  version: 0.4.1
+  version: 0.5.17
   repoURL: oci://ghcr.io/sergelogvinov/charts
   namespace: kube-system
   chartName: proxmox-csi-plugin
