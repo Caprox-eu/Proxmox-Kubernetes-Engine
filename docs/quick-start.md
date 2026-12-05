@@ -302,7 +302,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/Caprox-eu/Proxmox-Kubernetes-Engine.git
-    targetRevision: v0.0.7
+    targetRevision: v0.0.9
     path: manifests/clusterclass-cilium-with-shared-ippool/base
   syncPolicy:
     syncOptions:
@@ -479,7 +479,7 @@ metadata:
 spec:
   topology:
     classRef: 
-      name: proxmox-clusterclass-cilium-v0.1.0
+      name: proxmox-kubernetes-engine-v0.0.8
       namespace: caprox-kubernetes-engine
     # immutable until this is merged:
     # https://github.com/ionos-cloud/cluster-api-provider-proxmox/pull/832
