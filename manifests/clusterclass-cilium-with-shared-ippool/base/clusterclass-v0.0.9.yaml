@@ -1,0 +1,1454 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: caprox-kubernetes-engine
+---
+apiVersion: v1
+data:
+  cm.yaml: |
+    apiVersion: v1
+    data:
+      cidr-global: 0.0.0.0/32
+    kind: ConfigMap
+    metadata:
+      name: kubevip
+      namespace: kube-system
+  kube-vip-cloud-controller.yaml: |-
+    # https://github.com/kube-vip/kube-vip-cloud-provider/blob/v0.0.13/manifest/kube-vip-cloud-controller.yaml
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: kube-vip-cloud-controller
+      namespace: kube-system
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      annotations:
+        rbac.authorization.kubernetes.io/autoupdate: "true"
+      name: system:kube-vip-cloud-controller-role
+    rules:
+      - apiGroups: ["coordination.k8s.io"]
+        resources: ["leases"]
+        verbs: ["get", "create", "update", "list", "put"]
+      - apiGroups: [""]
+        resources: ["configmaps", "endpoints","events","services/status", "leases"]
+        verbs: ["*"]
+      - apiGroups: [""]
+        resources: ["nodes", "services"]
+        verbs: ["list","get","watch","update"]
+    ---
+    kind: ClusterRoleBinding
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      name: system:kube-vip-cloud-controller-binding
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: system:kube-vip-cloud-controller-role
+    subjects:
+    - kind: ServiceAccount
+      name: kube-vip-cloud-controller
+      namespace: kube-system
+    ---
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: kube-vip-cloud-provider
+      namespace: kube-system
+    spec:
+      replicas: 1
+      revisionHistoryLimit: 10
+      selector:
+        matchLabels:
+          app: kube-vip
+          component: kube-vip-cloud-provider
+      strategy:
+        rollingUpdate:
+          maxSurge: 25%
+          maxUnavailable: 25%
+        type: RollingUpdate
+      template:
+        metadata:
+          labels:
+            app: kube-vip
+            component: kube-vip-cloud-provider
+        spec:
+          containers:
+          - command:
+            - /kube-vip-cloud-provider
+            - --leader-elect-resource-name=kube-vip-cloud-controller
+            image: ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13
+            name: kube-vip-cloud-provider
+            imagePullPolicy: Always
+          dnsPolicy: ClusterFirst
+          restartPolicy: Always
+          terminationGracePeriodSeconds: 30
+          serviceAccountName: kube-vip-cloud-controller
+          tolerations:
+          - key: node-role.kubernetes.io/master
+            effect: NoSchedule
+          - key: node-role.kubernetes.io/control-plane
+            effect: NoSchedule
+          affinity:
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 10
+                preference:
+                  matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+              - weight: 10
+                preference:
+                  matchExpressions:
+                  - key: node-role.kubernetes.io/master
+                    operator: Exists
+  kube-vip-rbac.yaml: |
+    # https://kube-vip.io/manifests/rbac.yaml
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: kube-vip
+      namespace: kube-system
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      annotations:
+        rbac.authorization.kubernetes.io/autoupdate: "true"
+      name: system:kube-vip-role
+    rules:
+      - apiGroups: [""]
+        resources: ["services/status"]
+        verbs: ["update"]
+      - apiGroups: [""]
+        resources: ["services", "endpoints"]
+        verbs: ["list","get","watch", "update"]
+      - apiGroups: [""]
+        resources: ["nodes"]
+        verbs: ["list","get","watch", "update", "patch"]
+      - apiGroups: ["coordination.k8s.io"]
+        resources: ["leases"]
+        verbs: ["list", "get", "watch", "update", "create"]
+      - apiGroups: ["discovery.k8s.io"]
+        resources: ["endpointslices"]
+        verbs: ["list","get","watch", "update"]
+      - apiGroups: [""]
+        resources: ["pods"]
+        verbs: ["list"]
+    ---
+    kind: ClusterRoleBinding
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      name: system:kube-vip-binding
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: system:kube-vip-role
+    subjects:
+    - kind: ServiceAccount
+      name: kube-vip
+      namespace: kube-system
+  kube-vip-svc-lb.yaml: |
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      creationTimestamp: null
+      labels:
+        app.kubernetes.io/name: kube-vip-ds
+        app.kubernetes.io/version: v1.3.2
+      name: kube-vip-ds
+      namespace: kube-system
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: kube-vip-ds
+      template:
+        metadata:
+          creationTimestamp: null
+          labels:
+            app.kubernetes.io/name: kube-vip-ds
+            app.kubernetes.io/version: v1.3.2
+        spec:
+          containers:
+          - args:
+            - manager
+            env:
+            - name: vip_arp
+              value: "true"
+            - name: vip_nodename
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: svc_enable
+              value: "true"
+            image: ghcr.io/kube-vip/kube-vip:v1.3.2
+            imagePullPolicy: IfNotPresent
+            name: kube-vip
+            resources: {}
+            securityContext:
+              capabilities:
+                add:
+                - NET_ADMIN
+                - NET_RAW
+                drop:
+                - ALL
+          hostNetwork: true
+          serviceAccountName: kube-vip
+      updateStrategy: {}
+kind: ConfigMap
+metadata:
+  name: svc-lb-kube-vip
+  namespace: caprox-kubernetes-engine
+---
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: ccm
+  namespace: caprox-kubernetes-engine
+spec:
+  chartName: proxmox-cloud-controller-manager
+  clusterSelector:
+    matchLabels:
+      caprox.eu/ccm: "true"
+  namespace: kube-system
+  releaseName: ccm
+  repoURL: oci://ghcr.io/sergelogvinov/charts
+  valuesTemplate: |-
+    existingConfigSecret: ccm-config
+    extraVolumes:
+      - name: credentials-proxmox
+        secret:
+          secretName: proxmox-credentials
+    extraVolumeMounts:
+      - name: credentials-proxmox
+        readOnly: true
+        mountPath: "/var/run/secrets/proxmox"
+
+    enabledControllers:
+      - cloud-node
+
+    # Deploy CCM only on control-plane nodes
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule
+      - key: node.cloudprovider.kubernetes.io/uninitialized
+        value: "true"
+  version: 0.2.32
+---
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: cilium
+  namespace: caprox-kubernetes-engine
+spec:
+  chartName: cilium
+  clusterSelector:
+    matchLabels:
+      caprox.eu/cni: cilium
+  namespace: kube-system
+  releaseName: cilium
+  repoURL: https://helm.cilium.io/
+  valuesTemplate: |-
+    {{- $customValues := "" -}}
+    {{- range .Cluster.spec.topology.variables -}}
+      {{- if eq .name "ciliumHelmValues" -}}
+        {{- $customValues = .value -}}
+      {{- end -}}
+    {{- end -}}
+    {{ $customValues }}
+  version: 1.20.5
+---
+apiVersion: addons.cluster.x-k8s.io/v1alpha1
+kind: HelmChartProxy
+metadata:
+  name: csi
+  namespace: caprox-kubernetes-engine
+spec:
+  chartName: proxmox-csi-plugin
+  clusterSelector:
+    matchLabels:
+      caprox.eu/csi: "true"
+  namespace: kube-system
+  releaseName: csi
+  repoURL: oci://ghcr.io/sergelogvinov/charts
+  valuesTemplate: |-
+    existingConfigSecret: csi-config
+    extraVolumes:
+      - name: credentials-proxmox
+        secret:
+          secretName: proxmox-credentials
+    extraVolumeMounts:
+      - name: credentials-proxmox
+        readOnly: true
+        mountPath: "/var/run/secrets/proxmox"
+
+    # Define the storage classes
+    storageClass:
+      - name: proxmox
+        storage: local
+        ssd: true
+        reclaimPolicy: Delete
+        fstype: ext4
+        # Define the storage class as default
+        annotations:
+          storageclass.kubernetes.io/is-default-class: "true"
+  version: 0.5.17
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: proxmox-credentials
+  namespace: caprox-kubernetes-engine
+spec:
+  clusterSelector:
+    matchLabels:
+      caprox.eu/inject-proxmox-credentials: "true"
+  resources:
+  - kind: Secret
+    name: proxmox-credentials
+  strategy: Reconcile
+---
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: svc-lb-kube-vip
+  namespace: caprox-kubernetes-engine
+spec:
+  clusterSelector:
+    matchLabels:
+      caprox.eu/service-lb: "true"
+  resources:
+  - kind: ConfigMap
+    name: svc-lb-kube-vip
+  strategy: Reconcile
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: proxmox-kubernetes-engine-v0.0.9
+  namespace: caprox-kubernetes-engine
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+          - name: provider-id
+            value: proxmox://'{{ ds.meta_data.instance_id }}'
+          - name: cloud-provider
+            value: external
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: ClusterClass
+metadata:
+  name: proxmox-kubernetes-engine-v0.0.9
+  namespace: caprox-kubernetes-engine
+spec:
+  controlPlane:
+    healthCheck:
+      checks:
+        nodeStartupTimeoutSeconds: 900
+        unhealthyNodeConditions:
+        - status: Unknown
+          timeoutSeconds: 300
+          type: Ready
+        - status: "False"
+          timeoutSeconds: 300
+          type: Ready
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        name: proxmox-kubernetes-engine-cp-v0.0.9
+    naming:
+      template: '{{ .cluster.name }}-control-plane-{{ .random }}'
+    templateRef:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: KubeadmControlPlaneTemplate
+      name: proxmox-kubernetes-engine-v0.0.9
+  infrastructure:
+    templateRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+      kind: ProxmoxClusterTemplate
+      name: proxmox-kubernetes-engine-v0.0.9
+  patches:
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/users
+        valueFrom:
+          template: |
+            - name: root
+              sshAuthorizedKeys: {{ .cloneSpec.sshAuthorizedKeys }}
+      selector:
+        apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+        kind: KubeadmConfigTemplate
+        matchResources:
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    - jsonPatches:
+      - op: replace
+        path: /spec/template/spec/templateSelector/matchTags
+        valueFrom:
+          template: '[ "{{ .cloneSpec.vmTemplate.templateTag }}" ]'
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: false
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure Worker Node Initialisation
+    name: WorkerNodeSetup
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/postKubeadmCommands
+        valueFrom:
+          variable: workerNodeConfig.postInitCommands
+      selector:
+        apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+        kind: KubeadmConfigTemplate
+        matchResources:
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Add kubeadm post commands
+    enabledIf: '{{ if .workerNodeConfig.postInitCommands }}true{{ end }}'
+    name: WorkerNodePostKubeadmCommands
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/users
+        valueFrom:
+          template: |
+            - name: root
+              sshAuthorizedKeys: {{ .cloneSpec.sshAuthorizedKeys }}
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/files/-
+        valueFrom:
+          template: |
+            owner: root:root
+            path: /etc/kubernetes/manifests/kube-vip.yaml
+            content: |
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: kube-vip
+                namespace: kube-system
+              spec:
+                containers:
+                - args:
+                  - manager
+                  env:
+                  - name: vip_arp
+                    value: "true"
+                  - name: port
+                    value: "6443"
+                  - name: vip_nodename
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: spec.nodeName
+                  - name: vip_interface
+                    value: "{{ .cloneSpec.virtualIPNetworkInterface }}"
+                  - name: vip_subnet
+                    value: "32"
+                  - name: dns_mode
+                    value: first
+                  - name: cp_enable
+                    value: "true"
+                  - name: cp_namespace
+                    value: kube-system
+                  - name: svc_leasename
+                    value: plndr-svcs-lock
+                  - name: address
+                    value: "{{ .controlPlaneEndpoint.host }}"
+                  image: ghcr.io/kube-vip/kube-vip:v1.3.2
+                  imagePullPolicy: IfNotPresent
+                  name: kube-vip
+                  resources: {}
+                  securityContext:
+                    capabilities:
+                      add:
+                      - NET_ADMIN
+                      - NET_RAW
+                      drop:
+                      - ALL
+                  volumeMounts:
+                  - mountPath: /etc/kubernetes/admin.conf
+                    name: kubeconfig
+                hostAliases:
+                - hostnames:
+                  - kubernetes
+                  ip: 127.0.0.1
+                hostNetwork: true
+                volumes:
+                - hostPath:
+                    path: /etc/kubernetes/admin.conf
+                  name: kubeconfig
+      selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KubeadmControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+    - jsonPatches:
+      - op: replace
+        path: /spec/template/spec/templateSelector/matchTags
+        valueFrom:
+          template: '[ "{{ .cloneSpec.vmTemplate.templateTag }}" ]'
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: How to bind the Control Plane and what K8S version
+    name: ControlPlaneSetup
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/files/-
+        valueFrom:
+          template: |
+            content: |
+              #/bin/sh
+              cat >> /run/kubeadm/kubeadm.yaml <<EOF
+              ---
+              apiVersion: kubeproxy.config.k8s.io/v1alpha1
+              kind: KubeProxyConfiguration
+              mode: "ipvs"
+              ipvs:
+                strictARP: true
+              EOF
+            owner: root:root
+            permissions: "0755"
+            path: /tmp/kube-proxy.sh
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/preKubeadmCommands/-
+        value: /tmp/kube-proxy.sh
+      selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KubeadmControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+    description: kube-proxy configuration
+    enabledIf: '{{ if eq .kubeProxy.mode "ipvs" }}true{{ end }}'
+    name: kube-proxy-setup
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/postKubeadmCommands
+        valueFrom:
+          variable: controlPlaneConfig.postInitCommands
+      selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KubeadmControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+    description: Add kubeadm post commands
+    enabledIf: '{{ if .controlPlaneConfig.postInitCommands }}true{{ end }}'
+    name: ControlPlanePostKubeadmCommands
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration
+        valueFrom:
+          template: |-
+            apiServer:
+              extraArgs:
+                - name: oidc-issuer-url
+                  value: "{{ .controlPlaneConfig.oidc.issuerUrl }}"
+                - name: oidc-client-id
+                  value: "{{ .controlPlaneConfig.oidc.clientId }}"
+                - name: oidc-username-claim
+                  value: "{{ .controlPlaneConfig.oidc.usernameClaim }}"
+                - name: oidc-username-prefix
+                  value: "{{ .controlPlaneConfig.oidc.usernamePrefix }}"
+                - name: oidc-groups-claim
+                  value: "{{ .controlPlaneConfig.oidc.groupsClaim }}"
+                - name: oidc-groups-prefix
+                  value: "{{ .controlPlaneConfig.oidc.groupsPrefix }}"
+      selector:
+        apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+        kind: KubeadmControlPlaneTemplate
+        matchResources:
+          controlPlane: true
+    description: Add OIDC arguments to kube-apiserver if configured
+    enabledIf: '{{ if .controlPlaneConfig.oidc }}true{{ end }}'
+    name: ControlPlaneOIDCConfig
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/allowedNodes
+        valueFrom:
+          variable: allowedNodes
+      - op: add
+        path: /spec/template/spec/controlPlaneEndpoint/host
+        valueFrom:
+          variable: controlPlaneEndpoint.host
+      - op: add
+        path: /spec/template/spec/controlPlaneEndpoint/port
+        valueFrom:
+          variable: controlPlaneEndpoint.port
+      - op: replace
+        path: /spec/template/spec/dnsServers
+        valueFrom:
+          variable: dnsServers
+      - op: add
+        path: /spec/template/spec/ipv4Config
+        valueFrom:
+          variable: ipv4Config
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxClusterTemplate
+        matchResources:
+          infrastructureCluster: true
+    description: Configure Cluster
+    name: ProxmoxClusterTemplateGeneral
+  - definitions:
+    - jsonPatches:
+      - op: replace
+        path: /spec/template/spec/format
+        valueFrom:
+          variable: cloneSpec.machineSpec.controlPlane.format
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: Configure ControlPlane Qemu Disk Format
+    enabledIf: '{{ if .cloneSpec.machineSpec.controlPlane.format }}true{{ end }}'
+    name: ControlPlaneCloneDiskFormat
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/network/networkDevices/0
+        valueFrom:
+          variable: cloneSpec.network
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: Configure ControlPlane Network Adapters
+    enabledIf: '{{ if .cloneSpec.network }}true{{ end }}'
+    name: ControlPlaneDefaultNetwork
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/memoryMiB
+        valueFrom:
+          variable: cloneSpec.machineSpec.controlPlane.memoryMiB
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: Configure ControlPlane Memory
+    enabledIf: '{{ if .cloneSpec.machineSpec.controlPlane.memoryMiB }}true{{ end }}'
+    name: ControlPlaneMem
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/numSockets
+        valueFrom:
+          variable: cloneSpec.machineSpec.controlPlane.numSockets
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: Configure Control Plane Sockets
+    enabledIf: '{{ if .cloneSpec.machineSpec.controlPlane.numSockets }}true{{ end
+      }}'
+    name: ControlPlaneNodeSockets
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/numCores
+        valueFrom:
+          variable: cloneSpec.machineSpec.workerNode.numCores
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: false
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure Worker Node Cores
+    enabledIf: '{{ if .cloneSpec.machineSpec.workerNode.numCores }}true{{ end }}'
+    name: WorkerNodeCores
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/network/networkDevices/0
+        valueFrom:
+          variable: cloneSpec.network
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: false
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure WorkerNode Network Adapters
+    enabledIf: '{{ if .cloneSpec.network }}true{{ end }}'
+    name: WorkerNodeDefaultNetwork
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/memoryMiB
+        valueFrom:
+          variable: cloneSpec.machineSpec.workerNode.memoryMiB
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: false
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure WorkerNode Memory
+    enabledIf: '{{ if .cloneSpec.machineSpec.workerNode.memoryMiB }}true{{ end }}'
+    name: WorkerNodeMem
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/numSockets
+        valueFrom:
+          variable: cloneSpec.machineSpec.workerNode.numSockets
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: false
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure Worker Node Sockets
+    enabledIf: '{{ if .cloneSpec.machineSpec.workerNode.numSockets }}true{{ end }}'
+    name: WorkerNodeSockets
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/disks
+        value: {}
+      - op: add
+        path: /spec/template/spec/disks/bootVolume
+        value: {}
+      - op: add
+        path: /spec/template/spec/disks/bootVolume/disk
+        valueFrom:
+          variable: cloneSpec.machineSpec.controlPlane.disks.bootVolume.disk
+      - op: add
+        path: /spec/template/spec/disks/bootVolume/sizeGb
+        valueFrom:
+          variable: cloneSpec.machineSpec.controlPlane.disks.bootVolume.sizeGb
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: Configure Control Plane boot disk device & size
+    enabledIf: '{{ if .cloneSpec.machineSpec.controlPlane.disks.bootVolume.sizeGb
+      }}true{{ end }}'
+    name: ControlPlaneBootDisk
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/numCores
+        valueFrom:
+          variable: cloneSpec.machineSpec.controlPlane.numCores
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+    description: Configure Control Plane Cores
+    enabledIf: '{{ if .cloneSpec.machineSpec.controlPlane.numCores }}true{{ end }}'
+    name: ControlPlaneCores
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/disks
+        value: {}
+      - op: add
+        path: /spec/template/spec/disks/bootVolume
+        value: {}
+      - op: add
+        path: /spec/template/spec/disks/bootVolume/disk
+        valueFrom:
+          variable: cloneSpec.machineSpec.workerNode.disks.bootVolume.disk
+      - op: add
+        path: /spec/template/spec/disks/bootVolume/sizeGb
+        valueFrom:
+          variable: cloneSpec.machineSpec.workerNode.disks.bootVolume.sizeGb
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: false
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure WorkerNode boot disk device & size
+    enabledIf: '{{ if .cloneSpec.machineSpec.workerNode.disks.bootVolume.sizeGb }}true{{
+      end }}'
+    name: WorkerNodeBootDisk
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/vmIDRange
+        valueFrom:
+          template: '{{ toJson .cloneSpec.vmIDRange }}'
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Configure VM ID Range for all ProoxmoxMachineTemplates
+    enabledIf: '{{ if .cloneSpec.vmIDRange }}true{{ end }}'
+    name: NodeVmIDRange
+  - definitions:
+    - jsonPatches:
+      - op: add
+        path: /spec/template/spec/pool
+        valueFrom:
+          variable: cloneSpec.pool
+      selector:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+        kind: ProxmoxMachineTemplate
+        matchResources:
+          controlPlane: true
+          machineDeploymentClass:
+            names:
+            - proxmox-worker
+    description: Place every VM of the Cluster in the Proxmox resource pool named
+      by cloneSpec.pool (ProxmoxMachine.spec.pool)
+    enabledIf: '{{ if .cloneSpec.pool }}true{{ end }}'
+    name: ResourcePool
+  variables:
+  - name: allowedNodes
+    required: false
+    schema:
+      openAPIV3Schema:
+        default: []
+        example:
+        - pve1
+        - pve2
+        - pve3
+        items:
+          type: string
+        type: array
+  - name: cloneSpec
+    required: false
+    schema:
+      openAPIV3Schema:
+        properties:
+          machineSpec:
+            properties:
+              controlPlane:
+                properties:
+                  disks:
+                    properties:
+                      bootVolume:
+                        properties:
+                          disk:
+                            type: string
+                          sizeGb:
+                            format: int32
+                            minimum: 5
+                            type: integer
+                        required:
+                        - disk
+                        - sizeGb
+                        type: object
+                    type: object
+                  format:
+                    enum:
+                    - raw
+                    - qcow2
+                    - vmdk
+                    type: string
+                  memoryMiB:
+                    example: 2048
+                    type: integer
+                  numCores:
+                    example: 1
+                    type: integer
+                  numSockets:
+                    example: 1
+                    type: integer
+                  sourceNode:
+                    example: pve1
+                    type: string
+                  templateID:
+                    example: 100
+                    type: integer
+                type: object
+              workerNode:
+                properties:
+                  disks:
+                    properties:
+                      bootVolume:
+                        properties:
+                          disk:
+                            type: string
+                          sizeGb:
+                            format: int32
+                            minimum: 5
+                            type: integer
+                        required:
+                        - disk
+                        - sizeGb
+                        type: object
+                    type: object
+                  format:
+                    enum:
+                    - raw
+                    - qcow2
+                    - vmdk
+                    type: string
+                  memoryMiB:
+                    example: 2048
+                    type: integer
+                  numCores:
+                    example: 1
+                    type: integer
+                  numSockets:
+                    example: 1
+                    type: integer
+                  sourceNode:
+                    example: pve1
+                    type: string
+                  templateID:
+                    example: 100
+                    type: integer
+                type: object
+            type: object
+          network:
+            properties:
+              bridge:
+                default: vmbr0
+                type: string
+              defaultIPv4:
+                type: boolean
+              defaultIPv6:
+                type: boolean
+              dnsServers:
+                items:
+                  type: string
+                type: array
+              ipPoolRef:
+                items:
+                  properties:
+                    apiGroup:
+                      type: string
+                    kind:
+                      type: string
+                    name:
+                      type: string
+                  type: object
+                type: array
+              linkMtu:
+                format: int32
+                type: integer
+              model:
+                default: virtio
+                enum:
+                - e1000
+                - virtio
+                - rtl8139
+                - vmxnet3
+                type: string
+              mtu:
+                format: int32
+                type: integer
+              name:
+                type: string
+              routes:
+                items:
+                  properties:
+                    metric:
+                      format: int32
+                      type: integer
+                    table:
+                      format: int32
+                      type: integer
+                    to:
+                      type: string
+                    via:
+                      type: string
+                  type: object
+                type: array
+              routingPolicy:
+                items:
+                  properties:
+                    from:
+                      type: string
+                    priority:
+                      format: int64
+                      type: integer
+                    table:
+                      format: int32
+                      type: integer
+                    to:
+                      type: string
+                  type: object
+                type: array
+              vlan:
+                format: int32
+                type: integer
+              vrfs:
+                description: vrfs defines VRF Devices.
+                items:
+                  description: VRFDevice defines Virtual Routing Flow devices.
+                  properties:
+                    interfaces:
+                      description: interfaces is the list of proxmox network devices
+                        managed by this virtual device.
+                      items:
+                        description: NetName is a formally verified Proxmox network
+                          name string.
+                        pattern: ^net[0-9]+$
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    name:
+                      description: |-
+                        name is the virtual network device name.
+                        Must be unique within the virtual machine.
+                      minLength: 3
+                      type: string
+                    routes:
+                      description: routes are the routes associated with this interface.
+                      items:
+                        description: RouteSpec describes an IPv4/IPv6 Route.
+                        properties:
+                          metric:
+                            description: metric is the priority of the route in the
+                              routing table.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          table:
+                            description: table is the routing table used for this
+                              route.
+                            format: int32
+                            type: integer
+                          to:
+                            description: to is the subnet to be routed.
+                            type: string
+                          via:
+                            description: via is the gateway to the subnet.
+                            type: string
+                        type: object
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    routingPolicy:
+                      description: routingPolicy is an interface-specific policy inserted
+                        into FIB (forwarding information base).
+                      items:
+                        description: RoutingPolicySpec is a Linux FIB rule.
+                        properties:
+                          from:
+                            description: from is the subnet of the source.
+                            type: string
+                          priority:
+                            description: priority is the position in the ip rule FIB
+                              table.
+                            format: int64
+                            maximum: 4294967295
+                            type: integer
+                            x-kubernetes-validations:
+                            - message: Cowardly refusing to insert FIB rule matching
+                                kernel rules
+                              rule: (self > 0 && self < 32765) || (self > 32766)
+                          table:
+                            description: table is the routing table ID.
+                            format: int32
+                            type: integer
+                          to:
+                            description: to is the subnet of the target.
+                            type: string
+                        type: object
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    table:
+                      description: table is the ID of the routing table used for the
+                        l3mdev vrf device.
+                      format: int32
+                      maximum: 4294967295
+                      minimum: 1
+                      type: integer
+                      x-kubernetes-validations:
+                      - message: Cowardly refusing to insert l3mdev rules into kernel
+                          tables
+                        rule: (self > 0 && self < 254) || (self > 255)
+                  required:
+                  - name
+                  - table
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              zone:
+                type: string
+            required:
+            - bridge
+            type: object
+          pool:
+            default: ""
+            description: Proxmox resource pool every VM of this Cluster is created
+              in (optional; the pool must exist in Proxmox and is applied when capmox
+              clones the VM). An empty value creates the VMs without a pool.
+            example: capi
+            type: string
+          sshAuthorizedKeys:
+            default: []
+            example:
+            - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJPK5kBd7cxXAHZ6UbeE+ysOlSjOFare3fCCZJ3xtXt1
+              example@capmox
+            - ssh-rsa ...
+            items:
+              type: string
+            type: array
+          virtualIPNetworkInterface:
+            default: ""
+            example: vmbr0
+            type: string
+          vmIDRange:
+            properties:
+              end:
+                format: int64
+                type: integer
+              start:
+                format: int64
+                type: integer
+            type: object
+            x-kubernetes-validations:
+            - message: end should be greater than or equal to start
+              rule: self.end >= self.start
+          vmTemplate:
+            properties:
+              templateTag:
+                example: 1.34.2
+                type: string
+            required:
+            - templateTag
+            type: object
+        required:
+        - vmTemplate
+        type: object
+  - name: controlPlaneEndpoint
+    required: true
+    schema:
+      openAPIV3Schema:
+        properties:
+          host:
+            example: 10.10.10.9
+            type: string
+          port:
+            default: 6443
+            type: integer
+        type: object
+  - name: dnsServers
+    required: false
+    schema:
+      openAPIV3Schema:
+        default:
+        - 8.8.8.8
+        - 1.1.1.1
+        example:
+        - 8.8.8.8
+        - 1.1.1.1
+        items:
+          type: string
+        minItems: 1
+        type: array
+  - name: ipv4Config
+    required: false
+    schema:
+      openAPIV3Schema:
+        properties:
+          addresses:
+            default:
+            - 10.10.10.10-10.10.10.15
+            items:
+              type: string
+            minItems: 1
+            type: array
+          gateway:
+            default: 10.10.10.1
+            type: string
+          metric:
+            default: 100
+            type: integer
+          prefix:
+            default: 24
+            type: integer
+        type: object
+  - name: ipv6Config
+    required: false
+    schema:
+      openAPIV3Schema:
+        properties:
+          addresses:
+            items:
+              type: string
+            minItems: 1
+            type: array
+          gateway:
+            type: string
+          prefix:
+            default: 64
+            type: integer
+        type: object
+  - name: kubeProxy
+    required: false
+    schema:
+      openAPIV3Schema:
+        properties:
+          mode:
+            default: iptables
+            enum:
+            - ipvs
+            - iptables
+            type: string
+        type: object
+  - name: controlPlaneConfig
+    required: false
+    schema:
+      openAPIV3Schema:
+        properties:
+          oidc:
+            description: OIDC configuration for the API server
+            properties:
+              clientId:
+                description: The Application (client) ID
+                type: string
+              groupsClaim:
+                default: groups
+                type: string
+              groupsPrefix:
+                default: 'oidc:'
+                type: string
+              issuerUrl:
+                description: e.g., https://login.microsoftonline.com/<TENANT_ID>/v2.0
+                type: string
+              usernameClaim:
+                default: email
+                type: string
+              usernamePrefix:
+                default: 'oidc:'
+                type: string
+            required:
+            - issuerUrl
+            - clientId
+            type: object
+          postInitCommands:
+            default: []
+            items:
+              type: string
+            type: array
+        type: object
+  - name: workerNodeConfig
+    required: false
+    schema:
+      openAPIV3Schema:
+        properties:
+          postInitCommands:
+            default: []
+            items:
+              type: string
+            type: array
+        type: object
+  - name: ciliumHelmValues
+    required: false
+    schema:
+      openAPIV3Schema:
+        type: string
+  workers:
+    machineDeployments:
+    - bootstrap:
+        templateRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+          kind: KubeadmConfigTemplate
+          name: proxmox-kubernetes-engine-v0.0.9
+      class: proxmox-worker
+      healthCheck:
+        checks:
+          nodeStartupTimeoutSeconds: 900
+          unhealthyNodeConditions:
+          - status: Unknown
+            timeoutSeconds: 300
+            type: Ready
+          - status: "False"
+            timeoutSeconds: 300
+            type: Ready
+        remediation:
+          triggerIf:
+            unhealthyLessThanOrEqualTo: 33%
+      infrastructure:
+        templateRef:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+          kind: ProxmoxMachineTemplate
+          name: proxmox-kubernetes-engine-worker-v0.0.9
+      metadata:
+        labels:
+          node-role.kubernetes.io/node: ""
+          topology.kubernetes.io/region: Datacenter
+      naming:
+        template: '{{ .cluster.name }}-worker-{{ .random }}'
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlaneTemplate
+metadata:
+  name: proxmox-kubernetes-engine-v0.0.9
+  namespace: caprox-kubernetes-engine
+spec:
+  template:
+    spec:
+      kubeadmConfigSpec:
+        files:
+        - content: |
+            The controller sanitizes an empty files dictionary,
+            therefore we provide a useless element to keep the array.
+          owner: root:root
+          path: /dev/null
+        - content: |
+            #!/bin/bash
+
+            # Copyright 2020 The Kubernetes Authors.
+            #
+            # Licensed under the Apache License, Version 2.0 (the "License");
+            # you may not use this file except in compliance with the License.
+            # You may obtain a copy of the License at
+            #
+            #     http://www.apache.org/licenses/LICENSE-2.0
+            #
+            # Unless required by applicable law or agreed to in writing, software
+            # distributed under the License is distributed on an "AS IS" BASIS,
+            # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+            # See the License for the specific language governing permissions and
+            # limitations under the License.
+
+            set -e
+
+            # Configure the workaround required for kubeadm init with kube-vip:
+            # xref: https://github.com/kube-vip/kube-vip/issues/684
+
+            # Nothing to do for kubernetes < v1.29
+            KUBEADM_MINOR="$(kubeadm version -o short | cut -d '.' -f 2)"
+            if [[ "$KUBEADM_MINOR" -lt "29" ]]; then
+              exit 0
+            fi
+
+            IS_KUBEADM_INIT="false"
+
+            # cloud-init kubeadm init
+            if [[ -f /run/kubeadm/kubeadm.yaml ]]; then
+              IS_KUBEADM_INIT="true"
+            fi
+
+            # ignition kubeadm init
+            if [[ -f /etc/kubeadm.sh ]] && grep -q -e "kubeadm init" /etc/kubeadm.sh; then
+              IS_KUBEADM_INIT="true"
+            fi
+
+            if [[ "$IS_KUBEADM_INIT" == "true" ]]; then
+              sed -i 's#path: /etc/kubernetes/admin.conf#path: /etc/kubernetes/super-admin.conf#' \
+                /etc/kubernetes/manifests/kube-vip.yaml
+            fi
+          owner: root:root
+          path: /etc/kube-vip-prepare.sh
+          permissions: "0700"
+        initConfiguration:
+          nodeRegistration:
+            kubeletExtraArgs:
+            - name: provider-id
+              value: proxmox://'{{ ds.meta_data.instance_id }}'
+            - name: cloud-provider
+              value: external
+        joinConfiguration:
+          nodeRegistration:
+            kubeletExtraArgs:
+            - name: provider-id
+              value: proxmox://'{{ ds.meta_data.instance_id }}'
+            - name: cloud-provider
+              value: external
+        preKubeadmCommands:
+        - /etc/kube-vip-prepare.sh
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxClusterTemplate
+metadata:
+  name: proxmox-kubernetes-engine-v0.0.9
+  namespace: caprox-kubernetes-engine
+spec:
+  template:
+    spec:
+      controlPlaneEndpoint:
+        host: 10.10.10.11
+        port: 6443
+      credentialsRef:
+        name: capmox-manager-credentials
+      dnsServers:
+      - 8.8.8.8
+      - 8.8.4.4
+      ipv4Config:
+        addresses:
+        - 10.10.10.2-10.10.10.10
+        gateway: 10.10.10.1
+        prefix: 24
+      schedulerHints:
+        memoryAdjustment: 0
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxMachineTemplate
+metadata:
+  name: proxmox-kubernetes-engine-cp-v0.0.9
+  namespace: caprox-kubernetes-engine
+spec:
+  template:
+    spec:
+      format: qcow2
+      full: true
+      network:
+        networkDevices: []
+      templateSelector:
+        matchTags:
+        - v1.34.1
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha2
+kind: ProxmoxMachineTemplate
+metadata:
+  name: proxmox-kubernetes-engine-worker-v0.0.9
+  namespace: caprox-kubernetes-engine
+spec:
+  template:
+    spec:
+      format: qcow2
+      full: true
+      network:
+        networkDevices: []
+      templateSelector:
+        matchTags:
+        - v1.34.1

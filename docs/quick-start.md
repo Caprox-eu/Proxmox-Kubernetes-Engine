@@ -479,7 +479,7 @@ metadata:
 spec:
   topology:
     classRef: 
-      name: proxmox-clusterclass-cilium-v0.1.0
+      name: proxmox-kubernetes-engine-v0.0.9
       namespace: caprox-kubernetes-engine
     # immutable until this is merged:
     # https://github.com/ionos-cloud/cluster-api-provider-proxmox/pull/832
@@ -501,6 +501,7 @@ spec:
         #vmIDRange:
         #  start: 200
         #  end: 300
+        #pool: "capi"  # optional: create every VM of this Cluster in this Proxmox resource pool
         # immutable until this is merged:
         # https://github.com/ionos-cloud/cluster-api-provider-proxmox/pull/832
         network:
@@ -547,7 +548,7 @@ spec:
         addresses:
         - 192.168.178.151-192.168.178.159
         gateway: 192.168.178.1
-        prefix: 24
+        prefix: 23
 ```
 
 The fields you **must** change are:
