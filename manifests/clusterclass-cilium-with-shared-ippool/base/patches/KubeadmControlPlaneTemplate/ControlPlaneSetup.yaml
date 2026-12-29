@@ -15,7 +15,7 @@
             valueFrom:
               template: |
                 - name: root
-                  sshAuthorizedKeys: {{ .cloneSpec.sshAuthorizedKeys }}
+                  sshAuthorizedKeys: {{ toJson .cloneSpec.sshAuthorizedKeys }}
           - op: add
             path: /spec/template/spec/kubeadmConfigSpec/files/-
             valueFrom:
